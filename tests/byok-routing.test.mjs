@@ -48,3 +48,24 @@ test("a render_cruse tag written into the reply is removed; the widget comes fro
   assert.equal(paired.text, "Pick one.\n\nThanks.");
   assert.equal(parseAgentResponse("Use `render_cruse` as a tool.").text, "Use `render_cruse` as a tool.");
 });
+
+test("an error sent inside the stream fails the model call instead of reading as an empty answer", async () => {
+  const { LlmClient } = await import("../runtime/llm.js");
+  const sse = [
+    'data: {"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}',
+    "event: error",
+    'data: {"error":{"message":"Tool call validation failed: attempted to call tool \'website_get_triage_state\' which was not in request.tools","code":"tool_use_failed"}}',
+    "",
+  ].join("\n");
+  const resp = new Response(sse, { headers: { "Content-Type": "text/event-stream" } });
+  const client = new LlmClient({ baseUrl: "https://router.example.test/v1", apiKey: "test-key", mock: false });
+  await assert.rejects(client._readSse(resp, null, null, null), /LLM stream error: Tool call validation failed/);
+  const ok = new Response('data: {"choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n', { headers: { "Content-Type": "text/event-stream" } });
+  assert.equal((await client._readSse(ok, null, null, null)).content, "Hi");
+});
+
+test("NetTriage run by another site is told not to call website tools or fix_guide", async () => {
+  const source = await readFile(new URL("../net_triage.hocon", import.meta.url), "utf8");
+  assert.match(source, /If you have website_\* tools, call website_get_triage_state first/);
+  assert.match(source, /For fix steps \(only with website_\* tools\), call fix_guide/);
+});

@@ -171,8 +171,16 @@ export class LlmClient {
     let finishReason = null;
     let usage = null;
     let model = null;
+    // A provider can fail after the stream starts, for example when the model calls a tool
+    // the request did not list. It sends the error as a chunk, which must not read as an
+    // empty answer.
+    let streamError = null;
 
     const handleChunk = (json) => {
+      if (json.error) {
+        streamError ||= json.error;
+        return;
+      }
       if (json.model) model = json.model;
       if (json.usage) usage = json.usage;
       const choice = json.choices?.[0];
@@ -222,6 +230,10 @@ export class LlmClient {
       }
     } finally {
       signal?.removeEventListener("abort", cancel);
+    }
+    if (streamError) {
+      const message = typeof streamError === "string" ? streamError : streamError.message || JSON.stringify(streamError);
+      throw new Error(`LLM stream error: ${String(message).slice(0, 300)}`);
     }
 
     return { content, toolCalls: toolCalls.filter(Boolean), finishReason, usage, model };
