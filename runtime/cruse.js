@@ -139,6 +139,12 @@ export function parseAgentResponse(raw, source = {}) {
   // stripping any fences placed beside an AAOSA envelope.
   text = strip(unwrap(text));
   if (!protocol) text = strip(unwrap(text));
+  // Some models also write the render_cruse tool's name as a tag where its widget goes,
+  // such as <render_cruse id="device_choice" />. The widget comes from the tool call,
+  // so the tag is removed rather than shown to the visitor.
+  text = text.replace(/<render_cruse\b[^>]*>[\s\S]*?<\/render_cruse>/gi, "")
+    .replace(/<\/?render_cruse\b[^>]*>/gi, "")
+    .replace(/\n{3,}/g, "\n\n").trim();
   const merged = [];
   for (const proposal of proposals) {
     const normalized = normalizePresentation(proposal, source.invocation || "component");

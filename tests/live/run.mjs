@@ -154,7 +154,7 @@ function claimsSiteResult(text) {
  */
 function plain(text) {
   return String(text).replace(/[*_`]/g, "").replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
-    .replace(/[‐‑]/g, "-").replace(/[  ]/g, " ").replace(/\s+/g, " ").trim();
+    .replace(/[‐‑]/g, "-").replace(/[  ]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
 /** Whether the reply quotes every fix step it fetched, word for word and unsplit. */

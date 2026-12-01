@@ -39,3 +39,12 @@ test("pasting the same key again refills a mismatched router in the settings pan
   const source = await readFile(new URL("../runtime/ui.js", import.meta.url), "utf8");
   assert.match(source, /provider !== formProvider \|\| providerMismatch\(key, routerEl\.value\)/);
 });
+
+test("a render_cruse tag written into the reply is removed; the widget comes from the tool", async () => {
+  const { parseAgentResponse } = await import("../runtime/cruse.js");
+  const self = parseAgentResponse('Which device are you using?\n\n<render_cruse id="device_choice" />');
+  assert.equal(self.text, "Which device are you using?");
+  const paired = parseAgentResponse("Pick one.\n<render_cruse>{}</render_cruse>\n\nThanks.");
+  assert.equal(paired.text, "Pick one.\n\nThanks.");
+  assert.equal(parseAgentResponse("Use `render_cruse` as a tool.").text, "Use `render_cruse` as a tool.");
+});
