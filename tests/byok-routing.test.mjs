@@ -66,6 +66,27 @@ test("an error sent inside the stream fails the model call instead of reading as
 
 test("NetTriage run by another site is told not to call website tools or fix_guide", async () => {
   const source = await readFile(new URL("../net_triage.hocon", import.meta.url), "utf8");
+  assert.match(source, /With no website_\* tools, another site is asking: call no tools/);
   assert.match(source, /If you have website_\* tools, call website_get_triage_state first/);
   assert.match(source, /For fix steps \(only with website_\* tools\), call fix_guide/);
+});
+
+test("a tool call the provider refuses as tool_use_failed is sent once more, then the error counts", async () => {
+  const { LlmClient } = await import("../runtime/llm.js");
+  const refused = 'data: {"error":{"message":"Tool call validation failed","code":"tool_use_failed"}}\n\n';
+  const answered = 'data: {"model":"m","choices":[{"index":0,"delta":{"content":"Fixed"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n';
+  const realFetch = globalThis.fetch;
+  try {
+    for (const [replies, expected] of [[[refused, answered], "Fixed"], [[refused, refused, answered], null]]) {
+      let calls = 0;
+      globalThis.fetch = async () => new Response(replies[calls++], { headers: { "Content-Type": "text/event-stream" } });
+      const client = new LlmClient({ baseUrl: "https://router.example.test/v1", apiKey: "test-key", mock: false });
+      const send = client.chat({ model: "m", messages: [{ role: "user", content: "hi" }], tools: [] });
+      if (expected) assert.equal((await send).content, expected);
+      else await assert.rejects(send, /Tool call validation failed/);
+      assert.equal(calls, 2, "one retry, no more");
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

@@ -120,19 +120,38 @@ export class LlmClient {
       if (hostOf(this.baseUrl) === "api.anthropic.com") {
         headers["anthropic-dangerous-direct-browser-access"] = "true";
       }
-      const resp = await fetch(`${this.baseUrl}/chat/completions`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal,
-      });
-      if (!resp.ok) {
-        const txt = await resp.text().catch(() => "");
-        throw new Error(`LLM HTTP ${resp.status}: ${txt.slice(0, 300)}`);
+      // A provider that checks tool calls (Groq, for one) refuses a malformed call with
+      // "tool_use_failed", either as HTTP 400 or inside the stream. The model's next try
+      // usually differs, so the same request is sent once more before the error counts.
+      let result;
+      let routeKind = "";
+      for (let attempt = 1; ; attempt++) {
+        const resp = await fetch(`${this.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal,
+        });
+        if (!resp.ok) {
+          const txt = await resp.text().catch(() => "");
+          if (attempt === 1 && resp.status === 400 && txt.includes("tool_use_failed")) {
+            this.trace?.update(span, { retry: "tool_use_failed" });
+            continue;
+          }
+          throw new Error(`LLM HTTP ${resp.status}: ${txt.slice(0, 300)}`);
+        }
+        routeKind = resp.headers.get("X-Nsdeploy-LLM-Route") || "";
+        try {
+          result = await this._readSse(resp, onContentDelta, span, signal);
+          break;
+        } catch (err) {
+          if (attempt === 1 && err?.toolUseFailed) {
+            this.trace?.update(span, { retry: "tool_use_failed" });
+            continue;
+          }
+          throw err;
+        }
       }
-
-      const routeKind = resp.headers.get("X-Nsdeploy-LLM-Route") || "";
-      const result = await this._readSse(resp, onContentDelta, span, signal);
       const respMock = isMockResponse(this.mock, routeKind, result.model);
       this.trace?.end(span, {
         finishReason: result.finishReason,
@@ -233,7 +252,10 @@ export class LlmClient {
     }
     if (streamError) {
       const message = typeof streamError === "string" ? streamError : streamError.message || JSON.stringify(streamError);
-      throw new Error(`LLM stream error: ${String(message).slice(0, 300)}`);
+      const error = new Error(`LLM stream error: ${String(message).slice(0, 300)}`);
+      // Safe to send again only when nothing was shown to the visitor yet.
+      error.toolUseFailed = streamError?.code === "tool_use_failed" && !content;
+      throw error;
     }
 
     return { content, toolCalls: toolCalls.filter(Boolean), finishReason, usage, model };
